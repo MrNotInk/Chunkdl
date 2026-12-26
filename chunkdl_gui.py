@@ -9,15 +9,17 @@ Pac-Man appears in the middle of that chunk.
 The button in the header switches the window between a light and a dark look,
 which is remembered for the next time.
 
-The downloading itself is done by chunkdl.py, which has to be in the same
+The downloading itself is done by chunkdl, which has to be in the same
 folder. Downloads can be paused, and are still there when the window is opened
 again. Partial files are shared with the command line version.
 
-Only one window is open at a time. Other programs, such as the bridge for the
-Midori browser, hand it downloads with send().
+Only one window is open at a time. Other programs, such as the bridge for
+Firefox-based browsers, hand it downloads with send().
 """
 
 import base64
+import importlib.machinery
+import importlib.util
 import json
 import math
 import os
@@ -31,6 +33,10 @@ import threading
 import time
 import zlib
 
+# Nothing in this folder, and nothing that this program imports, should leave
+# __pycache__ behind.
+sys.dont_write_bytecode = True
+
 try:
     import tkinter as tk
     from tkinter import filedialog, ttk
@@ -42,13 +48,20 @@ except ImportError:
              "  Fedora:         sudo dnf install python3-tkinter\n"
              "  macOS (brew):   brew install python-tk")
 
-NEEDS = "0.7.0"  # the oldest chunkdl.py that this window works with
+NEEDS = "0.7.0"  # the oldest chunkdl that this window works with
 HERE = os.path.dirname(os.path.abspath(__file__))
+ENGINE = os.path.join(HERE, "chunkdl")  # the downloader, without the .py suffix
 
+# The downloader is a plain file without the .py suffix, so it needs a loader
+# of its own to be importable.
+loader = importlib.machinery.SourceFileLoader("chunkdl", ENGINE)
 try:
-    import chunkdl
-except ImportError:
-    sys.exit(f"error: chunkdl.py is missing. Put it in the same folder as this file:\n  {HERE}")
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    chunkdl = importlib.util.module_from_spec(spec)
+    sys.modules["chunkdl"] = chunkdl
+    loader.exec_module(chunkdl)
+except OSError:
+    sys.exit(f"error: chunkdl is missing. Put it in the same folder as this file:\n  {HERE}")
 
 
 def version_key(version):
@@ -56,10 +69,9 @@ def version_key(version):
 
 
 if version_key(getattr(chunkdl, "VERSION", "0")) < version_key(NEEDS):
-    sys.exit(f"error: this chunkdl.py is too old for the window:\n  {chunkdl.__file__}\n"
+    sys.exit(f"error: this chunkdl is too old for the window:\n  {chunkdl.__file__}\n"
              f"It is version {getattr(chunkdl, 'VERSION', 'unknown')}, and {NEEDS} or newer is "
-             "needed. Replace it with the one that came with this file.\n"
-             "(A browser may have saved that one as 'chunkdl(1).py'.)")
+             "needed. Replace it with the one that came with this file.\n")
 
 from chunkdl import Fatal, clock, human
 

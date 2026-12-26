@@ -4,17 +4,19 @@
     python3 setup.py                save everything into ~/.chunkdl
     python3 setup.py --target DIR   save everything into DIR instead
 
-Every file of this folder goes along: the three programs, the fonts, the Midori
-extension (packed as chunkdl-midori.xpi, which chunkdl_midori.py looks for),
-the tests and the docs. Files already in the target are replaced and nothing
-else there is touched, so partial downloads kept in ~/.chunkdl stay where they
-are.
+Every file of this folder goes along: the programs, the fonts, the Firefox
+extension (packed as chunkdl-firefox.xpi, which chunkdl_firefox.py looks for)
+and the docs. Files already in the target are replaced and nothing else there
+is touched, so partial downloads kept in ~/.chunkdl stay where they are.
 
-chunkdl.py is then saved once more as the command "chunkdl": the same file
-with the .py suffix removed, chmod 755, so the shell can run it straight away.
-The target folder is added to the PATH of your shell -- zsh or bash, whichever
-$SHELL names -- by appending one line to ~/.zshrc or ~/.bashrc. Rerunning
-setup.py never adds the line twice.
+The command "chunkdl" is the downloader itself; it has no .py in its name, so
+that the shell can run it straight away. setup.py makes sure that it may run
+(chmod 755) and adds its folder to the PATH of your shell -- zsh or bash,
+whichever $SHELL names -- by appending one line to ~/.zshrc or ~/.bashrc.
+Rerunning setup.py never adds the line twice.
+
+Last, setup.py runs chunkdl_firefox.py once, so that Firefox-based browsers
+are ready to hand their downloads to chunkdl.
 
 Needs Python 3.10 or newer and nothing else.
 """
@@ -22,14 +24,15 @@ Needs Python 3.10 or newer and nothing else.
 import argparse
 import os
 import shutil
+import subprocess
 import sys
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKIP = {".git", "__pycache__"}       # not part of the program
-EXTENSION = "midori-extension"
-PACKAGE = "chunkdl-midori.xpi"
-COMMAND = "chunkdl"                  # chunkdl.py with the .py suffix removed
+EXTENSION = "firefox"
+PACKAGE = "chunkdl-firefox.xpi"
+COMMAND = "chunkdl"                  # the downloader itself, without the .py suffix
 
 
 def die(message):
@@ -56,33 +59,34 @@ def save(source, destination):
 
 
 def pack_extension(folder, package):
-    """Zip the extension into the xpi that chunkdl_midori.py looks for."""
+    """Zip the extension into the xpi that chunkdl_firefox.py looks for."""
     with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
         for name in sorted(os.listdir(folder)):
             archive.write(os.path.join(folder, name), name)
 
 
-def make_command(target):
-    """Save chunkdl.py again as COMMAND: same file, .py suffix removed, chmod 755.
-
-    The module chunkdl.py has to stay too, because chunkdl_gui.py and
-    chunkdl_midori.py import it.
-    """
-    module = os.path.join(target, "chunkdl.py")
+def fix_command(target):
+    """Make sure the command "chunkdl" may run: a shebang and chmod 755."""
     command = os.path.join(target, COMMAND)
     try:
-        with open(module, "rb") as handle:
+        with open(command, "rb") as handle:
             head = handle.read(2)
-    except OSError as exc:
-        die(f"cannot read chunkdl.py: {exc.strerror or exc}")
-    if head != b"#!":
-        die("chunkdl.py does not start with a shebang, so 'chunkdl' cannot run by itself")
-    try:
-        shutil.copy2(module, command)
+        if head != b"#!":
+            die(f"{COMMAND} does not start with a shebang, so it cannot run by itself")
         os.chmod(command, 0o755)
     except OSError as exc:
-        die(f"cannot make {command}: {exc.strerror or exc}")
-    return command
+        die(f"cannot make {command} runnable: {exc.strerror or exc}")
+
+
+def connect_browsers(target):
+    """Hand the browsers their native-messaging manifest, by running the bridge."""
+    bridge = os.path.join(target, "chunkdl_firefox.py")
+    try:
+        if subprocess.call([sys.executable, bridge]) != 0:
+            print(f"warning: the browsers are not connected; run 'python3 {bridge}' later",
+                  file=sys.stderr)
+    except OSError as exc:
+        die(f"cannot run {bridge}: {exc.strerror or exc}")
 
 
 def shell_rc():
@@ -157,8 +161,6 @@ def main(argv=None):
         source = os.path.join(HERE, name)
         if name in SKIP or name.endswith((".pyc", ".pyo")):
             continue
-        if name == COMMAND:
-            continue  # remade below from chunkdl.py, without the .py suffix
         if source == target or target.startswith(source + os.sep):
             continue  # the target sits inside this folder
         try:
@@ -166,8 +168,8 @@ def main(argv=None):
         except OSError as exc:
             die(f"cannot save {name}: {exc.strerror or exc}")
         saved.append(name)
-    if "chunkdl.py" not in saved:
-        die("chunkdl.py is missing from this folder; there is nothing to make 'chunkdl' from")
+    if "chunkdl" not in saved:
+        die("the chunkdl command is missing from this folder")
     extension = os.path.join(target, EXTENSION)
     if os.path.isdir(extension):
         try:
@@ -175,15 +177,15 @@ def main(argv=None):
         except OSError as exc:
             die(f"cannot write {PACKAGE}: {exc.strerror or exc}")
         saved.append(PACKAGE)
-    make_command(target)
-    saved.append(f"{COMMAND}  (copy of chunkdl.py, .py suffix removed, chmod 755)")
+    fix_command(target)
     note = add_to_path(target)
     print(f"chunkdl is ready in {target}:")
     for name in saved:
         print(f"  {name}")
     print(note)
-    print(f"run the downloader: chunkdl --version   (or: python3 {os.path.join(target, 'chunkdl.py')} --version)")
-    print(f"connect Midori:     python3 {os.path.join(target, 'chunkdl_midori.py')}")
+    connect_browsers(target)
+    print(f"run the downloader: chunkdl --version   (the window: chunkdl --gui)")
+    print(f"browsers:           to undo the connection: python3 {os.path.join(target, 'chunkdl_firefox.py')} --remove")
 
 
 if __name__ == "__main__":
