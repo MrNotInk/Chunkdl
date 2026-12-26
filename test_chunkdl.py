@@ -4,6 +4,7 @@ Run with:  python3 test_chunkdl.py
 """
 
 import http.server
+import io
 import os
 import pty
 import random
@@ -246,6 +247,33 @@ class Basics(Case):
                      ["--timeout", "nan"], ["-j", "0"], ["-j", "x"]):
             with self.subTest(args=args):
                 self.assertIn("argument", self.get(self.url(), *args, code=2))
+
+    def test_gui_opens_the_window(self):
+        with mock.patch.object(chunkdl.subprocess, "call", return_value=7) as call:
+            self.assertEqual(chunkdl.main(["--gui"]), 7)
+        command = call.call_args[0][0]
+        self.assertEqual(command[0], sys.executable)
+        self.assertEqual(command[1], os.path.join(HERE, "chunkdl_gui.py"))
+
+    def test_gui_rejects_a_url(self):
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            with self.assertRaises(SystemExit) as raised:
+                chunkdl.main(["--gui", self.url()])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("--gui opens the window; leave the URL out", err.getvalue())
+
+    def test_url_is_required(self):
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            with self.assertRaises(SystemExit) as raised:
+                chunkdl.main([])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("the following arguments are required: url", err.getvalue())
+
+    def test_launcher_speaks_for_chunkdl(self):
+        result = subprocess.run([os.path.join(HERE, "chunkdl"), "--version"],
+                                env=self.env(), text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), f"chunkdl {chunkdl.VERSION}")
 
 
 class Safety(Case):
