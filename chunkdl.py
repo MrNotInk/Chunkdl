@@ -8,6 +8,9 @@ full-size .part file kept in ~/.chunkdl. Received data is collected in memory,
 as pacman-style bars: one per thread plus a total. An interrupted download is
 resumed by the next run.
 
+With --gui the window of chunkdl_gui.py is opened instead, which has to be in
+the same folder.
+
 Needs Python 3.10 or newer and nothing else.
 """
 
@@ -25,6 +28,7 @@ import shutil
 import signal
 import socket
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -1524,7 +1528,10 @@ def build_parser():
                     "with a pacman-style progress bar for each thread.",
         epilog="An interrupted download is resumed by the next run. Partial files are "
                "kept in ~/.chunkdl; use --restart to discard one.")
-    parser.add_argument("url", help="http:// or https:// URL of the file")
+    parser.add_argument("url", nargs="?", default=None,
+                        help="http:// or https:// URL of the file")
+    parser.add_argument("--gui", action="store_true",
+                        help="open the chunkdl window instead of downloading")
     parser.add_argument("-o", "--output", metavar="FILE",
                         help="write to FILE (default: the name in the URL)")
     parser.add_argument("-j", "--threads", type=whole_number(1), metavar="N",
@@ -1611,8 +1618,26 @@ def fetch(download, style, color):
     return download.finish()
 
 
+def open_window():
+    here = os.path.dirname(os.path.abspath(__file__))
+    window = os.path.join(here, "chunkdl_gui.py")
+    if not os.path.exists(window):
+        die("chunkdl_gui.py is not next to chunkdl.py, so there is no window to open")
+    try:
+        return subprocess.call([sys.executable, window])
+    except KeyboardInterrupt:
+        return 130
+
+
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.gui:
+        if args.url is not None:
+            parser.error("--gui opens the window; leave the URL out")
+        return open_window()
+    if args.url is None:
+        parser.error("the following arguments are required: url")
     try:
         endpoint(args.url)
         output = args.output or filename_from_url(args.url)
