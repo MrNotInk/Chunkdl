@@ -1,7 +1,7 @@
 "use strict";
 
-// The browser keeps downloading while the question is open. Only when chunkdl is
-// running and ready does the browser let go of the download, so nothing gets lost
+// Midori keeps downloading while the question is open. Only when chunkdl is
+// running and ready does Midori let go of the download, so nothing gets lost
 // when the answer is no, or when something goes wrong.
 
 const HOST = "chunkdl";
@@ -39,7 +39,7 @@ async function tell(message) {
   try {
     answer = await browser.runtime.sendNativeMessage(HOST, message);
   } catch (error) {
-    throw new Error("The browser cannot reach chunkdl. Run “python3 chunkdl_firefox.py” " +
+    throw new Error("Midori cannot reach chunkdl. Run “python3 chunkdl_midori.py” " +
                     `in the chunkdl folder, then try again. (${error.message})`);
   }
   if (answer.error) throw new Error(answer.error);
@@ -59,11 +59,11 @@ async function cookiesFor(urls, storeId) {
 
 async function handOver(id) {
   let item = await find(id);
-  if (!item || item.state !== "in_progress") throw new Error("The browser is not downloading this any more.");
+  if (!item || item.state !== "in_progress") throw new Error("Midori is not downloading this any more.");
   await tell({ type: "open" });
 
   item = await find(id);
-  if (!item || item.state !== "in_progress") throw new Error("The browser finished this file in the meantime.");
+  if (!item || item.state !== "in_progress") throw new Error("Midori finished this file in the meantime.");
   const urls = recent.get(withoutHash(item.url))?.urls ?? [item.url];
   const request = {
     type: "add", url: urls[0], filename: item.filename, mime: item.mime || "",
@@ -71,13 +71,13 @@ async function handOver(id) {
     referrer: item.referrer || "", agent: navigator.userAgent,
     cookies: await cookiesFor(new Set([...urls, item.url]), item.cookieStoreId),
   };
-  // The browser deletes its own part of the file here, so this has to come first.
+  // Midori deletes its own part of the file here, so this has to come first.
   await browser.downloads.cancel(id);
   try {
     await tell(request);
   } catch (error) {
     await browser.downloads.download({ url: urls[0] });
-    throw new Error(`${error.message} The browser downloads the file after all.`);
+    throw new Error(`${error.message} Midori downloads the file after all.`);
   }
   await browser.downloads.erase({ id });
 }
@@ -96,8 +96,8 @@ browser.downloads.onCreated.addListener(async item => {
   if (!/^https?:/.test(url) || item.byExtensionId) return;   // also the ones started above
   if (/^text\/html\b/.test(item.mime || "")) return;    // a page that is being saved
   const mode = await whatToDo();
-  if (mode === "browser") return;
-  // The browser reports the download first, and the request that it came from after that.
+  if (mode === "midori") return;
+  // Midori reports the download first, and the request that it came from after that.
   for (let turn = 0; turn < 6 || (turn < 30 && !recent.has(url)); turn++) await sleep(50);
   if (recent.get(url)?.form) return;                    // chunkdl cannot send the form again
   const now = await find(item.id);

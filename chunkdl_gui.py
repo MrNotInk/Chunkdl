@@ -13,8 +13,8 @@ The downloading itself is done by chunkdl, which has to be in the same
 folder. Downloads can be paused, and are still there when the window is opened
 again. Partial files are shared with the command line version.
 
-Only one window is open at a time. Other programs, such as the bridge for
-Firefox-based browsers, hand it downloads with send().
+Only one window is open at a time. Other programs, such as the bridge for the
+Midori browser, hand it downloads with send().
 """
 
 import base64
