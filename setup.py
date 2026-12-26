@@ -4,8 +4,8 @@
     python3 setup.py                save everything into ~/.chunkdl
     python3 setup.py --target DIR   save everything into DIR instead
 
-Every file of this folder goes along: the programs, the fonts, the Firefox
-extension (packed as chunkdl-firefox.xpi, which chunkdl_firefox.py looks for)
+Every file of this folder goes along: the programs, the fonts, the Midori
+extension (packed as chunkdl-midori.xpi, which chunkdl_midori.py looks for)
 and the docs. Files already in the target are replaced and nothing else there
 is touched, so partial downloads kept in ~/.chunkdl stay where they are.
 
@@ -15,8 +15,10 @@ that the shell can run it straight away. setup.py makes sure that it may run
 whichever $SHELL names -- by appending one line to ~/.zshrc or ~/.bashrc.
 Rerunning setup.py never adds the line twice.
 
-Last, setup.py runs chunkdl_firefox.py once, so that Firefox-based browsers
-are ready to hand their downloads to chunkdl.
+Last, setup.py runs chunkdl_midori.py once, so that Midori can start chunkdl
+and hand its downloads over, and tells Midori to install the extension from
+the xpi by itself, through its policy file; what needs the rights of the
+administrator is printed as a command to run once.
 
 Needs Python 3.10 or newer and nothing else.
 """
@@ -30,8 +32,8 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKIP = {".git", "__pycache__"}       # not part of the program
-EXTENSION = "firefox"
-PACKAGE = "chunkdl-firefox.xpi"
+EXTENSION = "midori-extension"
+PACKAGE = "chunkdl-midori.xpi"
 COMMAND = "chunkdl"                  # the downloader itself, without the .py suffix
 
 
@@ -59,7 +61,7 @@ def save(source, destination):
 
 
 def pack_extension(folder, package):
-    """Zip the extension into the xpi that chunkdl_firefox.py looks for."""
+    """Zip the extension into the xpi that chunkdl_midori.py looks for."""
     with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
         for name in sorted(os.listdir(folder)):
             archive.write(os.path.join(folder, name), name)
@@ -78,12 +80,12 @@ def fix_command(target):
         die(f"cannot make {command} runnable: {exc.strerror or exc}")
 
 
-def connect_browsers(target):
-    """Hand the browsers their native-messaging manifest, by running the bridge."""
-    bridge = os.path.join(target, "chunkdl_firefox.py")
+def connect_browser(target):
+    """Hand Midori its native-messaging manifest and the extension, by running the bridge."""
+    bridge = os.path.join(target, "chunkdl_midori.py")
     try:
-        if subprocess.call([sys.executable, bridge]) != 0:
-            print(f"warning: the browsers are not connected; run 'python3 {bridge}' later",
+        if subprocess.call([sys.executable, bridge, "--extension"]) != 0:
+            print(f"warning: Midori is not connected; run 'python3 {bridge}' later",
                   file=sys.stderr)
     except OSError as exc:
         die(f"cannot run {bridge}: {exc.strerror or exc}")
@@ -183,9 +185,10 @@ def main(argv=None):
     for name in saved:
         print(f"  {name}")
     print(note)
-    connect_browsers(target)
+    connect_browser(target)
     print(f"run the downloader: chunkdl --version   (the window: chunkdl --gui)")
-    print(f"browsers:           to undo the connection: python3 {os.path.join(target, 'chunkdl_firefox.py')} --remove")
+    print(f"connect Midori:     python3 {os.path.join(target, 'chunkdl_midori.py')}   (again after moving the folder)")
+    print(f"undo it:            python3 {os.path.join(target, 'chunkdl_midori.py')} --remove")
 
 
 if __name__ == "__main__":
