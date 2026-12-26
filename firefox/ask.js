@@ -31,7 +31,7 @@ async function look() {
   if (busy || !yes.isConnected) return;
   if (!item || item.state !== "in_progress") {
     if (!query.get("problem") && !status.textContent) window.close();  // nothing left to ask
-    finish(item?.state === "complete" ? "Midori has already finished this file." : "This download was stopped.");
+    finish(item?.state === "complete" ? "The browser has already finished this file." : "This download was stopped.");
     return;
   }
   name.textContent = item.filename.split("/").pop();

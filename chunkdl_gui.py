@@ -6,15 +6,20 @@ the dots are not, and each connection is a Pac-Man eating its way through. When
 a connection runs out of work and splits the chunk of another one, a new
 Pac-Man appears in the middle of that chunk.
 
-The downloading itself is done by chunkdl.py, which has to be in the same
+The button in the header switches the window between a light and a dark look,
+which is remembered for the next time.
+
+The downloading itself is done by chunkdl, which has to be in the same
 folder. Downloads can be paused, and are still there when the window is opened
 again. Partial files are shared with the command line version.
 
-Only one window is open at a time. Other programs, such as the bridge for the
-Midori browser, hand it downloads with send().
+Only one window is open at a time. Other programs, such as the bridge for
+Firefox-based browsers, hand it downloads with send().
 """
 
 import base64
+import importlib.machinery
+import importlib.util
 import json
 import math
 import os
@@ -28,6 +33,10 @@ import threading
 import time
 import zlib
 
+# Nothing in this folder, and nothing that this program imports, should leave
+# __pycache__ behind.
+sys.dont_write_bytecode = True
+
 try:
     import tkinter as tk
     from tkinter import filedialog, ttk
@@ -39,13 +48,20 @@ except ImportError:
              "  Fedora:         sudo dnf install python3-tkinter\n"
              "  macOS (brew):   brew install python-tk")
 
-NEEDS = "0.7.0"  # the oldest chunkdl.py that this window works with
+NEEDS = "0.7.0"  # the oldest chunkdl that this window works with
 HERE = os.path.dirname(os.path.abspath(__file__))
+ENGINE = os.path.join(HERE, "chunkdl")  # the downloader, without the .py suffix
 
+# The downloader is a plain file without the .py suffix, so it needs a loader
+# of its own to be importable.
+loader = importlib.machinery.SourceFileLoader("chunkdl", ENGINE)
 try:
-    import chunkdl
-except ImportError:
-    sys.exit(f"error: chunkdl.py is missing. Put it in the same folder as this file:\n  {HERE}")
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    chunkdl = importlib.util.module_from_spec(spec)
+    sys.modules["chunkdl"] = chunkdl
+    loader.exec_module(chunkdl)
+except OSError:
+    sys.exit(f"error: chunkdl is missing. Put it in the same folder as this file:\n  {HERE}")
 
 
 def version_key(version):
@@ -53,17 +69,26 @@ def version_key(version):
 
 
 if version_key(getattr(chunkdl, "VERSION", "0")) < version_key(NEEDS):
-    sys.exit(f"error: this chunkdl.py is too old for the window:\n  {chunkdl.__file__}\n"
+    sys.exit(f"error: this chunkdl is too old for the window:\n  {chunkdl.__file__}\n"
              f"It is version {getattr(chunkdl, 'VERSION', 'unknown')}, and {NEEDS} or newer is "
-             "needed. Replace it with the one that came with this file.\n"
-             "(A browser may have saved that one as 'chunkdl(1).py'.)")
+             "needed. Replace it with the one that came with this file.\n")
 
 from chunkdl import Fatal, clock, human
 
-PAGE, CARD, LINE, FIELD = "#eceef4", "#ffffff", "#d5d9e4", "#f7f8fb"
-INK, MUTED, TRACK = "#171a2b", "#5a6076", "#e3e6ef"
-BLUE, BLUE_DARK, RED, GREEN = "#2a3bdb", "#1e2cae", "#b8283a", "#1a7446"
-SCREEN, EATEN, PELLET, PACMAN = "#0a0c1c", "#2a3bdb", "#e9bd98", "#ffd91a"
+LIGHT = {"PAGE": "#f3f4f8", "CARD": "#ffffff", "LINE": "#e3e6ee", "FIELD": "#f7f8fb",
+         "INK": "#1b1e2b", "MUTED": "#6f7488", "TRACK": "#e8eaf2", "BORDER": "#c9cede",
+         "HOVER": "#bcc2d2", "BLUE": "#4a5cf0", "BLUE_DARK": "#3848d8",
+         "RED": "#d63355", "GREEN": "#12855c",
+         "SCREEN": "#10131f", "EATEN": "#4a5cf0", "PELLET": "#e9bd98", "PACMAN": "#ffd91a"}
+DARK = {"PAGE": "#0f1117", "CARD": "#171a22", "LINE": "#272c38", "FIELD": "#1b1f29",
+        "INK": "#e9ebf4", "MUTED": "#98a0b3", "TRACK": "#2a3040", "BORDER": "#333a49",
+        "HOVER": "#3d4557", "BLUE": "#5a67f2", "BLUE_DARK": "#7488ff",
+        "RED": "#ff7285", "GREEN": "#3ecf8e",
+        "SCREEN": "#0a0c14", "EATEN": "#5a67f2", "PELLET": "#e9bd98", "PACMAN": "#ffd91a"}
+THEMES = {"light": LIGHT, "dark": DARK}
+PREFERRED_FONTS = ("Inter", "SF Pro Text", "Segoe UI Variable Text", "Segoe UI",
+                   "Helvetica Neue", "Cantarell", "Ubuntu", "Noto Sans", "DejaVu Sans")
+globals().update(LIGHT)     # the look the window starts with; see Window.apply_theme
 MAX_THREADS = 64
 RUNNING = ("connecting", "downloading", "pausing", "finishing")
 
@@ -199,6 +224,20 @@ def sprite(root, size, color, mouth=0.0):
     data = (b"\x89PNG\r\n\x1a\n" + block(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
             + block(b"IDAT", zlib.compress(bytes(rows))) + block(b"IEND", b""))
     return tk.PhotoImage(master=root, data=base64.b64encode(data))
+
+
+def capsule(canvas, window, x1, x2, height, fill, tags="live"):
+    """A filled bar with smooth rounded ends, from x1 to x2 on the map of a card.
+
+    The round ends are sprites, because Tk draws jagged ovals; see sprite().
+    """
+    middle, radius = height // 2, height // 2
+    if x2 - x1 <= height:
+        canvas.create_image((x1 + x2) / 2, middle, image=window.disc(fill), tags=tags)
+        return
+    canvas.create_rectangle(x1 + radius, 0, x2 - radius, height, fill=fill, width=0, tags=tags)
+    canvas.create_image(x1 + radius, middle, image=window.disc(fill), tags=tags)
+    canvas.create_image(x2 - radius, middle, image=window.disc(fill), tags=tags)
 
 
 class Job:
@@ -416,10 +455,10 @@ class Card(tk.Frame):
         line = tk.Frame(self, bg=CARD)
         line.grid(row=2, column=0, sticky="ew", padx=pad, pady=(px(8), px(12)))
         line.columnconfigure(4, weight=1)
-        self.percent = tk.Label(line, bg=CARD, fg=INK, font=window.bold, anchor="w", width=5)
+        self.percent = tk.Label(line, bg=CARD, fg=BLUE, font=window.bold, anchor="w", width=5)
         self.amount = tk.Label(line, bg=CARD, fg=INK, font=window.normal, anchor="w", width=22)
-        self.speed = tk.Label(line, bg=CARD, fg=INK, font=window.normal, anchor="w", width=13)
-        self.left = tk.Label(line, bg=CARD, fg=INK, font=window.normal, anchor="w", width=12)
+        self.speed = tk.Label(line, bg=CARD, fg=MUTED, font=window.normal, anchor="w", width=13)
+        self.left = tk.Label(line, bg=CARD, fg=MUTED, font=window.normal, anchor="w", width=12)
         self.numbers = (self.percent, self.amount, self.speed, self.left)
         self.note = tk.Label(line, bg=CARD, fg=INK, font=window.normal, anchor="w", justify="left")
         self.note.bind("<Configure>", lambda event: self.note.configure(wraplength=event.width))
@@ -470,12 +509,12 @@ class Card(tk.Frame):
             missing = [(0, job.size)] if gaps is None else sorted(gaps)
             for start, end in [*missing, (job.size, job.size)]:
                 if start > position:
-                    canvas.create_rectangle(position * width / job.size, 0, start * width / job.size,
-                                            height, fill=EATEN, width=0, tags="live")
+                    capsule(canvas, window, position * width / job.size,
+                            start * width / job.size, height, EATEN)
                 position = end
             spots = [head * width / job.size for head in heads]
         elif job.state == "done":
-            canvas.create_rectangle(0, 0, width, height, fill=EATEN, width=0, tags="live")
+            capsule(canvas, window, 0, width, height, EATEN)
             spots = []
         else:
             # The size is not known: run along the map without leaving a trace.
@@ -486,8 +525,7 @@ class Card(tk.Frame):
                 canvas.create_image(min(max(x, radius), width - radius), height // 2, image=mouth,
                                     tags="live")
             else:
-                canvas.create_rectangle(x - 1, 0, x + window.px(2), height, fill=PACMAN, width=0,
-                                        tags="live")
+                capsule(canvas, window, x - window.px(3), x + window.px(3), height, PACMAN)
 
     # The connections
 
@@ -610,7 +648,8 @@ class Card(tk.Frame):
         if job.state == "failed" and not job.resumable():
             del choices[1]
         for column, (text, command) in enumerate(choices):
-            button = ttk.Button(self.buttons, text=text, command=command, style="Quiet.TButton")
+            look = "Primary.TButton" if column == 0 else "Quiet.TButton"
+            button = ttk.Button(self.buttons, text=text, command=command, style=look)
             button.grid(row=0, column=column, padx=(window.px(6) if column else 0, 0))
             if had_focus and not column:
                 button.focus_set()
@@ -667,10 +706,12 @@ class Window:
         root.configure(bg=PAGE)
         self.scale = max(1.0, root.winfo_fpixels("1i") / 96)
         self.normal = tkfont.nametofont("TkDefaultFont").copy()
-        self.normal.configure(size=10)
+        self.normal.configure(size=10, family=self.modern_font())
         self.small, self.bold = self.normal.copy(), self.normal.copy()
         self.small.configure(size=9)
         self.bold.configure(size=11, weight="bold")
+        self.headline = self.bold.copy()
+        self.headline.configure(size=16)
         self.pacmen = [sprite(root, self.px(22), PACMAN, mouth) for mouth in (0.08, 0.4, 0.75)]
         self.pellet = sprite(root, self.px(4), PELLET)
         self.icon = sprite(root, 64, PACMAN, 0.65)
@@ -680,6 +721,10 @@ class Window:
         self.interrupted = False
 
         saved = self.load()
+        self.look = saved["look"]
+        globals().update(THEMES[self.look])
+        root.configure(bg=PAGE)
+        self.discs = {}
         self.url = tk.StringVar()
         self.folder = tk.StringVar(value=tidy(saved["folder"]))
         self.name = tk.StringVar()
@@ -713,6 +758,18 @@ class Window:
     def px(self, length):
         return round(length * self.scale)
 
+    def modern_font(self):
+        """A modern system font when there is one, else the font Tk already uses."""
+        known = set(tkfont.families(self.root))
+        return next((name for name in PREFERRED_FONTS if name in known),
+                    tkfont.nametofont("TkDefaultFont").actual("family"))
+
+    def disc(self, color):
+        """A smooth disc in `color`, for the rounded ends of the bars on the map."""
+        if color not in self.discs:
+            self.discs[color] = sprite(self.root, self.px(34), color)
+        return self.discs[color]
+
     def elide(self, text, font, width):
         """Shorten a text in the middle until it fits."""
         if font.measure(text) <= width:
@@ -729,27 +786,29 @@ class Window:
         style.theme_use("clam")
         style.configure(".", font=self.normal, background=PAGE, foreground=INK, focuscolor=BLUE)
         style.configure("Primary.TButton", background=BLUE, foreground="#ffffff", bordercolor=BLUE,
-                        lightcolor=BLUE, darkcolor=BLUE, padding=(px(18), px(7)), focuscolor="#ffffff")
+                        lightcolor=BLUE, darkcolor=BLUE, padding=(px(20), px(8)), focuscolor="#ffffff")
         style.map("Primary.TButton", background=[("active", BLUE_DARK), ("pressed", BLUE_DARK)],
-                  bordercolor=[("active", BLUE_DARK)])
-        style.configure("Quiet.TButton", background=CARD, foreground=INK, bordercolor=LINE,
-                        lightcolor=CARD, darkcolor=CARD, padding=(px(10), px(4)))
-        style.map("Quiet.TButton", background=[("active", PAGE)], lightcolor=[("active", PAGE)],
-                  darkcolor=[("active", PAGE)])
+                  lightcolor=[("active", BLUE_DARK), ("pressed", BLUE_DARK)],
+                  darkcolor=[("active", BLUE_DARK), ("pressed", BLUE_DARK)],
+                  bordercolor=[("active", BLUE_DARK), ("pressed", BLUE_DARK)])
+        style.configure("Quiet.TButton", background=CARD, foreground=INK, bordercolor=BORDER,
+                        lightcolor=CARD, darkcolor=CARD, padding=(px(14), px(5)))
+        style.map("Quiet.TButton", background=[("active", FIELD)], lightcolor=[("active", FIELD)],
+                  darkcolor=[("active", FIELD)], bordercolor=[("active", BORDER)])
         for name, back in (("Link.TButton", CARD), ("PageLink.TButton", PAGE)):
             style.configure(name, background=back, foreground=BLUE, bordercolor=back, lightcolor=back,
                             darkcolor=back, padding=(px(4), px(1)), relief="flat")
             style.map(name, background=[("active", back)], foreground=[("active", BLUE_DARK)])
         for name in ("TEntry", "TSpinbox"):
-            style.configure(name, fieldbackground=CARD, bordercolor="#a9b0c3", lightcolor=CARD,
-                            darkcolor=CARD, padding=px(6), arrowcolor=MUTED, background=CARD)
+            style.configure(name, fieldbackground=CARD, bordercolor=BORDER, lightcolor=CARD,
+                            darkcolor=CARD, padding=px(7), arrowcolor=MUTED, background=CARD)
             style.map(name, bordercolor=[("focus", BLUE)], lightcolor=[("focus", BLUE)])
         style.configure("TRadiobutton", background=PAGE, indicatorbackground=CARD)
         style.map("TRadiobutton", background=[("active", PAGE)],
                   indicatorforeground=[("selected", BLUE)])
-        style.configure("Vertical.TScrollbar", background=LINE, troughcolor=PAGE, bordercolor=PAGE,
-                        lightcolor=LINE, darkcolor=LINE, arrowcolor=MUTED)
-        style.map("Vertical.TScrollbar", background=[("disabled", PAGE), ("active", "#bcc2d2")],
+        style.configure("Vertical.TScrollbar", background=TRACK, troughcolor=PAGE, bordercolor=PAGE,
+                        lightcolor=TRACK, darkcolor=TRACK, arrowcolor=MUTED)
+        style.map("Vertical.TScrollbar", background=[("disabled", PAGE), ("active", HOVER)],
                   lightcolor=[("disabled", PAGE)], darkcolor=[("disabled", PAGE)],
                   arrowcolor=[("disabled", PAGE)])
 
@@ -770,15 +829,31 @@ class Window:
         form.pack(fill="x", padx=px(20), pady=(px(16), px(4)))
         form.columnconfigure(0, weight=1)
 
+        head = tk.Frame(form, bg=PAGE)
+        head.grid(row=0, column=0, sticky="ew", pady=(0, px(12)))
+        head.columnconfigure(1, weight=1)
+        brand = tk.Frame(head, bg=PAGE)
+        brand.grid(row=0, column=1, sticky="ew")
+        brand.columnconfigure(0, weight=1)
+        tk.Label(head, image=self.pacmen[0], bg=PAGE).grid(row=0, column=0, sticky="w",
+                                                           padx=(0, px(10)))
+        tk.Label(brand, text="chunkdl", bg=PAGE, fg=INK, font=self.headline, anchor="w").grid(
+            row=0, column=0, sticky="ew")
+        tk.Label(brand, text="Download files in parallel chunks", bg=PAGE, fg=MUTED,
+                 font=self.small, anchor="w").grid(row=1, column=0, sticky="ew")
+        self.toggle_look = ttk.Button(head, style="PageLink.TButton", command=self.switch_look,
+                                      text="Dark mode" if self.look == "light" else "Light mode")
+        self.toggle_look.grid(row=0, column=2, sticky="e")
+
         first = tk.Frame(form, bg=PAGE)
-        first.grid(row=0, column=0, sticky="ew")
+        first.grid(row=1, column=0, sticky="ew")
         first.columnconfigure(0, weight=1)
         self.url_field = self.labelled(first, "Link", 0, lambda: ttk.Entry(first, textvariable=self.url))
         ttk.Button(first, text="Download", style="Primary.TButton", command=self.add).grid(
             row=1, column=1, sticky="ns", pady=(px(2), px(10)))
 
         second = tk.Frame(form, bg=PAGE)
-        second.grid(row=1, column=0, sticky="ew")
+        second.grid(row=2, column=0, sticky="ew")
         second.columnconfigure(0, weight=3)
         second.columnconfigure(2, weight=2)
         self.labelled(second, "Save in", 0, lambda: ttk.Entry(second, textvariable=self.folder, width=10))
@@ -829,8 +904,8 @@ class Window:
             self.root.bind_all(event, lambda _, step=step: self.wheel(step))
         self.root.bind_all("<MouseWheel>", lambda event: self.wheel(
             -event.delta if sys.platform == "darwin" else -event.delta // 60))
-        self.empty = tk.Label(self.list, bg=PAGE, fg=MUTED, font=self.normal, justify="left",
-                              text="Nothing here yet. Paste a link above and press Enter.")
+        self.empty = tk.Label(self.list, bg=PAGE, fg=MUTED, font=self.normal, justify="center",
+                              text="Nothing here yet.\nPaste a link above and press Enter.")
 
     def fit(self, event=None):
         self.scroll.configure(scrollregion=(0, 0, 1, self.list.winfo_reqheight()))
@@ -845,7 +920,7 @@ class Window:
     def show_more(self):
         self.more = not self.more
         if self.more:
-            self.extra.grid(row=2, column=0, sticky="ew")
+            self.extra.grid(row=3, column=0, sticky="ew")
         else:
             self.extra.grid_remove()
         self.write_more()
@@ -855,11 +930,42 @@ class Window:
             card.lay_pellets()
         self.save()
 
+    def switch_look(self):
+        """The button in the header: change between the light and the dark look."""
+        self.apply_theme("dark" if self.look == "light" else "light")
+        self.save()
+
+    def apply_theme(self, name):
+        """Move the whole window to the look called `name`, without closing it."""
+        previous = THEMES[self.look]
+        self.look = name
+        globals().update(THEMES[name])
+        shift = {value: THEMES[name][key] for key, value in previous.items()
+                 if value != THEMES[name][key]}
+        self.discs.clear()
+        self.make_styles()
+        self.recolor(self.root, shift)
+        for card in self.cards:
+            card.update_now()
+        self.toggle_look.configure(text="Light mode" if name == "dark" else "Dark mode")
+
+    def recolor(self, widget, shift):
+        """Hand every plain Tk widget its new colour; ttk widgets follow the styles."""
+        for option in ("background", "foreground", "highlightbackground", "highlightcolor"):
+            try:
+                value = widget.cget(option)
+            except tk.TclError:
+                continue
+            if value in shift:
+                widget[option] = shift[value]
+        for child in widget.winfo_children():
+            self.recolor(child, shift)
+
     def show_empty(self):
         if self.cards:
             self.empty.grid_remove()
         else:
-            self.empty.grid(row=0, column=0, sticky="w", pady=self.px(10))
+            self.empty.grid(row=0, column=0, sticky="ew", pady=self.px(28))
 
     # Dialogs
 
@@ -908,7 +1014,7 @@ class Window:
     def complain(self, text=""):
         self.problem.configure(text=text)
         if text:
-            self.problem.grid(row=3, column=0, sticky="ew", pady=(0, self.px(6)))
+            self.problem.grid(row=4, column=0, sticky="ew", pady=(0, self.px(6)))
         else:
             self.problem.grid_remove()
 
@@ -1152,6 +1258,7 @@ class Window:
                 else downloads_folder(),
                 "threads": threads if isinstance(threads, int) and 0 < threads <= MAX_THREADS else None,
                 "style": "hash" if saved.get("style") == "hash" else "pacman",
+                "look": saved.get("look") if saved.get("look") in THEMES else "light",
                 "jobs": jobs if isinstance(jobs, list) else []}
 
     def save(self):
@@ -1164,7 +1271,7 @@ class Window:
         if threads == self.default_threads:
             threads = None  # keep following the number of cores
         data = {"folder": folder, "threads": threads, "style": self.style.get(),
-                "jobs": [card.job.save() for card in self.cards]}
+                "look": self.look, "jobs": [card.job.save() for card in self.cards]}
         try:
             write_private(settings_path(), data)
         except (OSError, Fatal):
